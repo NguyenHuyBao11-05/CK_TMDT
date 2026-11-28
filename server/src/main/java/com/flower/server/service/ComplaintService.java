@@ -43,7 +43,11 @@ public class ComplaintService {
                 FROM orders o
                 WHERE o.customer_id = ?
                   AND o.partner_id IS NOT NULL
-                  AND o.status IN ('SHIPPING', 'RECEIVED')
+                  AND (
+                      o.status IN ('PROCESSING', 'SHIPPING')
+                      OR (o.status = 'PENDING' AND o.payment_status = 'PAID')
+                      OR (o.status = 'RECEIVED' AND o.received_at >= NOW() - INTERVAL 7 DAY)
+                  )
                   AND NOT EXISTS (
                       SELECT 1
                       FROM complaints c
@@ -66,7 +70,8 @@ public class ComplaintService {
     public CreateComplaintResponse createComplaint(CreateComplaintRequest request) {
         User customer = currentUser.require(Role.CUSTOMER);
         List<OrderComplaintRow> orders = jdbcTemplate.query("""
-                SELECT id, customer_id, partner_id, status
+                SELECT id, customer_id, partner_id, status, payment_status,
+                       received_at >= NOW() - INTERVAL 7 DAY AS recent_received
                 FROM orders
                 WHERE id = ?
                   AND customer_id = ?
@@ -75,7 +80,9 @@ public class ComplaintService {
                 rs.getLong("id"),
                 rs.getLong("customer_id"),
                 rs.getObject("partner_id", Long.class),
-                rs.getString("status")), request.orderId(), customer.getId()
+                rs.getString("status"),
+                rs.getString("payment_status"),
+                rs.getBoolean("recent_received")), request.orderId(), customer.getId()
         );
         if (orders.isEmpty()) {
             throw new ApiException(HttpStatus.NOT_FOUND, "Không tìm thấy đơn hàng.");
@@ -84,12 +91,14 @@ public class ComplaintService {
         if (order.partnerId() == null) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Đơn hàng chưa được phân công đối tác nên chưa thể khiếu nại.");
         }
-        if ("PENDING".equals(order.status())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Đơn chưa được xử lý, bạn có thể huỷ đơn.");
+        if ("PENDING".equals(order.status()) && !"PAID".equals(order.paymentStatus())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Đơn chưa thanh toán, bạn có thể tự huỷ đơn.");
         }
-
-        if (!"SHIPPING".equals(order.status()) && !"RECEIVED".equals(order.status())) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "Chỉ có thể khiếu nại đơn hàng đang giao hoặc đã nhận.");
+        if ("CANCELLED".equals(order.status())) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Đơn hàng đã bị huỷ nên không thể khiếu nại.");
+        }
+        if ("RECEIVED".equals(order.status()) && !order.recentReceived()) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "Chỉ có thể khiếu nại trong vòng 7 ngày kể từ khi nhận hàng.");
         }
 
         List<Long> activeComplaints = jdbcTemplate.query("""
@@ -145,7 +154,7 @@ public class ComplaintService {
         }
 
         Long complaintId = generatedId.longValue();
-        notificationService.notify(order.partnerId(), "COMPLAINT_CREATE", "Khiếu nại", "Khách hàng gửi khiếu nại về đơn hàng.", "/CK_TMDT/web/partner/complaints.html");
+        notificationService.notify(order.partnerId(), "COMPLAINT_CREATE", "Khiếu nại", "Khách hàng gửi khiếu nại về đơn hàng.", "partner/complaints.html");
         logService.write(customer, "COMPLAINT_CREATE", "complaints", complaintId, "Khách hàng gửi khiếu nại về đơn hàng ID " + order.id() + ".");
         return new CreateComplaintResponse(complaintId, order.id(), "PENDING_PARTNER", "Gửi khiếu nại thành công.");
     }
@@ -321,13 +330,13 @@ public class ComplaintService {
                 """, partnerResponse, complaintId
         );
 
-        notificationService.notify(complaint.customerId(), "COMPLAINT_RESPOND", "Đối tác phản hồi khiếu nại", "Đối tác đã gửi phản hồi. Khiếu nại đang chờ Quản lý xem xét.", "/CK_TMDT/web/account/complaints.html");
-        notifyAllAdmins("COMPLAINT_RESPOND", "Khiếu nại cần xem xét", "Đối tác phản hồi khiếu nại và đang chờ Quản lý xem xét.", "/CK_TMDT/web/admin/complaints.html");
+        notificationService.notify(complaint.customerId(), "COMPLAINT_RESPOND", "Đối tác phản hồi khiếu nại", "Đối tác đã gửi phản hồi. Khiếu nại đang chờ Quản lý xem xét.", "account/complaints.html");
+        notifyAllAdmins("COMPLAINT_RESPOND", "Khiếu nại cần xem xét", "Đối tác phản hồi khiếu nại và đang chờ Quản lý xem xét.", "admin/complaints.html");
         logService.write(partner, "COMPLAINT_RESPOND", "complaints", complaintId, "Đối tác phản hồi khiếu (" + responseTypeLabel + ").");
     }
 
     private void notifyAllAdmins(String type, String title, String content, String link) {
-        List<Long> adminIds = jdbcTemplate.queryForList("SELECT id FROM users WHERE role = 'ADMIN'", Long.class);
+        List<Long> adminIds = jdbcTemplate.queryForList("SELECT id FROM users WHERE role IN ('ADMIN', 'MANAGER')", Long.class);
         for (Long adminId : adminIds) {
             notificationService.notify(adminId, type, title, content, link);
         }
@@ -409,8 +418,8 @@ public class ComplaintService {
         if (updated == 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Không thể đóng khiếu nại này.");
         }
-        notificationService.notify(complaint.customerId(), "COMPLAINT_RESOLVE", "Khiếu nại đã được giải quyết", "Khiếu nại #" + complaintId + " đã được Quản lý kiểm duyệt và đóng.", null);
-        notificationService.notify(complaint.partnerId(), "COMPLAINT_RESOLVE", "Khiếu nại đã được giải quyết", "Khiếu nại #" + complaintId + " đã được Quản lý kiểm duyệt và đóng.", null);
+        notificationService.notify(complaint.customerId(), "COMPLAINT_RESOLVE", "Khiếu nại đã được giải quyết", "Khiếu nại #" + complaintId + " đã được Quản lý kiểm duyệt và đóng.", "account/complaints.html");
+        notificationService.notify(complaint.partnerId(), "COMPLAINT_RESOLVE", "Khiếu nại đã được giải quyết", "Khiếu nại #" + complaintId + " đã được Quản lý kiểm duyệt và đóng.", "partner/complaints.html");
         logService.write(manager, "COMPLAINT_RESOLVE", "complaints", complaintId, "Quản lý đã đóng khiếu nại #" + complaintId);
     }
 
@@ -451,15 +460,15 @@ public class ComplaintService {
         if (updated == 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "Không thể yêu cầu xử lý lại khiếu nại này.");
         }
-        notificationService.notify(complaint.customerId(), "COMPLAINT_REWORK", "Khiếu nại đang được xử lý lại", "Khiếu nại #" + complaintId + " đã được yêu cầu xử lý lại.", null);
-        notificationService.notify(complaint.partnerId(), "COMPLAINT_REWORK", "Bạn cần xử lý lại khiếu nại", "Khiếu nại #" + complaintId + " cần được xử lý lại. Lý do: " + moderationNote.trim(), null);
+        notificationService.notify(complaint.customerId(), "COMPLAINT_REWORK", "Khiếu nại đang được xử lý lại", "Khiếu nại #" + complaintId + " đã được yêu cầu xử lý lại.", "account/complaints.html");
+        notificationService.notify(complaint.partnerId(), "COMPLAINT_REWORK", "Bạn cần xử lý lại khiếu nại", "Khiếu nại #" + complaintId + " cần được xử lý lại. Lý do: " + moderationNote.trim(), "partner/complaints.html");
         logService.write(manager, "COMPLAINT_REWORK", "complaints", complaintId, "Quản lý yêu cầu xử lý lại khiếu nại #" + complaintId + ". Lý do: " + moderationNote.trim());
     }
 
     private record ComplaintReviewRow(Long customerId, Long partnerId, String moderationStatus) {
     }
 
-    private record OrderComplaintRow(Long id, Long customerId, Long partnerId, String status) {
+    private record OrderComplaintRow(Long id, Long customerId, Long partnerId, String status, String paymentStatus, boolean recentReceived) {
     }
 
     private record ComplaintResponseRow(Long id, Long customerId, String moderationStatus) {

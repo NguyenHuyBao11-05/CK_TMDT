@@ -168,7 +168,7 @@ async function loadCanComplaintOrders() {
             ${eligibleOrders.map(order => `
                 <option value="${order.id}">
                     ${escapeComplaintHtml(order.order_code)}
-                    - ${order.status === "SHIPPING" ? "Đang giao" : "Đã nhận"}
+                    - ${({PENDING: "Đã thanh toán, chờ làm", PROCESSING: "Đang làm", SHIPPING: "Đang giao", RECEIVED: "Đã nhận"})[order.status] || order.status}
                     - ${formatComplaintMoney(order.total_amount)}
                 </option>
             `).join("")}

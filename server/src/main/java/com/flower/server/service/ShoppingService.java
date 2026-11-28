@@ -6,6 +6,8 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -15,6 +17,7 @@ import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 @Service
 public class ShoppingService {
@@ -433,7 +436,7 @@ public class ShoppingService {
 
         createInvoice(orderId,code);
         String customerEmail=jdbc.query("SELECT email FROM users WHERE id=?",rs->rs.next()?rs.getString(1):null,user.getId());
-        if(customerEmail!=null && !customerEmail.isBlank()) sendInvoiceEmail(orderId,code,customerEmail);
+        if(customerEmail!=null && !customerEmail.isBlank()) sendInvoiceAfterCommit(orderId,code,customerEmail);
 
         notifications.notify(user.getId(),"PAYMENT_SUCCESS","Thanh toán thành công","Đơn "+code+" đã được thanh toán thành công.","shop/payment-success.html?code="+code);
         Object partner=order.get("partner_id");
@@ -487,6 +490,20 @@ public class ShoppingService {
         if(!sent) return Map.of("ok",false,"message","Chưa gửi được email. Kiểm tra MAIL_HOST, MAIL_PORT, MAIL_USERNAME và MAIL_PASSWORD; với Gmail, MAIL_USERNAME và MAIL_FROM nên là cùng địa chỉ, còn MAIL_PASSWORD phải là mật khẩu ứng dụng.");
         logs.write(user,"INVOICE_SEND","invoices",orderId,"Đã gửi hóa đơn "+code+" tới "+email+".");
         return Map.of("ok",true,"message","Đã gửi hóa đơn tới "+email+".");
+    }
+
+    private void sendInvoiceAfterCommit(Long orderId,String orderCode,String email) {
+        Runnable send=()->CompletableFuture.runAsync(()->sendInvoiceEmail(orderId,orderCode,email));
+        if(!TransactionSynchronizationManager.isSynchronizationActive()) {
+            send.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                send.run();
+            }
+        });
     }
 
     private boolean sendInvoiceEmail(Long orderId,String orderCode,String email) {
