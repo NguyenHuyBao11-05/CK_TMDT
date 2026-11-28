@@ -46,6 +46,23 @@ public class InvoiceMailService {
             String recipientPhone,
             String address) {
 
+        if (recipient == null || recipient.isBlank()
+                || invoiceNumber == null || invoiceNumber.isBlank()
+                || orderCode == null || orderCode.isBlank()) {
+            log.warn("Không gửi hoá đơn do thiếu địa chỉ nhận hoặc thông tin hoá đơn.");
+            return false;
+        }
+
+        if (username == null || username.isBlank()) {
+            log.error("Chưa cấu hình MAIL_USERNAME để gửi hoá đơn qua SMTP.");
+            return false;
+        }
+
+        if (fromAddress != null && !fromAddress.isBlank()
+                && !fromAddress.equalsIgnoreCase(username)) {
+            log.warn("MAIL_FROM khác MAIL_USERNAME; một số SMTP (bao gồm Gmail) sẽ từ chối địa chỉ gửi này.");
+        }
+
         JavaMailSender sender = mailSenderProvider.getIfAvailable();
 
         if (sender == null) {
@@ -59,7 +76,7 @@ public class InvoiceMailService {
             MimeMessage message = sender.createMimeMessage();
 
             MimeMessageHelper helper =
-                    new MimeMessageHelper(message, true, "UTF-8");
+                    new MimeMessageHelper(message, false, "UTF-8");
 
             String senderAddress =
                     fromAddress != null && !fromAddress.isBlank()
@@ -158,7 +175,7 @@ public class InvoiceMailService {
 
         } catch (Exception ex) {
             log.error(
-                    "Gửi hóa đơn {} thất bại. Loại lỗi: {}. Chi tiết: {}",
+                    "Gửi hoá đơn {} thất bại. Loại lỗi: {}. Chi tiết: {}",
                     invoiceNumber,
                     ex.getClass().getName(),
                     ex.getMessage(),

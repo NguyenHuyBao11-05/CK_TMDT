@@ -484,7 +484,7 @@ public class ShoppingService {
         if(sentAt!=null && sentAt.toLocalDateTime().isAfter(LocalDateTime.now().minusMinutes(1)))
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,"Vui lòng chờ ít nhất 1 phút trước khi gửi lại hóa đơn.");
         boolean sent=sendInvoiceEmail(orderId,code,email);
-        if(!sent) return Map.of("ok",false,"message","Chưa gửi được email. Hãy kiểm tra cấu hình SMTP (MAIL_HOST, MAIL_PORT, MAIL_USERNAME, MAIL_PASSWORD, MAIL_FROM).");
+        if(!sent) return Map.of("ok",false,"message","Chưa gửi được email. Kiểm tra MAIL_HOST, MAIL_PORT, MAIL_USERNAME và MAIL_PASSWORD; với Gmail, MAIL_USERNAME và MAIL_FROM nên là cùng địa chỉ, còn MAIL_PASSWORD phải là mật khẩu ứng dụng.");
         logs.write(user,"INVOICE_SEND","invoices",orderId,"Đã gửi hóa đơn "+code+" tới "+email+".");
         return Map.of("ok",true,"message","Đã gửi hóa đơn tới "+email+".");
     }
