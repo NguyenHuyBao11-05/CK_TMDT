@@ -71,6 +71,14 @@ function renderOrderDetail(order) {
         receivedButton.classList.add("d-none");
     }
 
+    const complaintButton = document.getElementById("complaintOrderBtn");
+    const paidWaiting = order.status === "PENDING" && order.payment_status === "PAID";
+    if (paidWaiting || order.status === "PROCESSING") {
+        complaintButton.classList.remove("d-none");
+    } else {
+        complaintButton.classList.add("d-none");
+    }
+
     const reviewBtn = document.getElementById("reviewOrderBtn");
     if (order.status === "RECEIVED" && !order.is_reviewed) {
         reviewBtn.classList.remove("d-none");
