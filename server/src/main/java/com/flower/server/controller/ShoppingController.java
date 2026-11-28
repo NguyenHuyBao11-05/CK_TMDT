@@ -100,5 +100,9 @@ public class ShoppingController {
                                @Size(max=300,message="Ghi chú tối đa 300 ký tự.") String note) {}
     public record QuantityForm(@Min(value=1,message="Số lượng phải từ 1 trở lên.") int quantity) {}
     public record VoucherForm(@NotBlank(message="Vui lòng nhập mã voucher.") String code) {}
-    public record InvoiceForm(@NotBlank(message="Email không được để trống.") String email) {}
+    public record InvoiceForm(
+            @NotBlank(message="Email không được để trống.")
+            @jakarta.validation.constraints.Email(message="Email không hợp lệ.")
+            @Size(max=254,message="Email quá dài.")
+            String email) {}
 }
